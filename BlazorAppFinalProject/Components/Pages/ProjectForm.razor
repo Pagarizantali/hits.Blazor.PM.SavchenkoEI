@@ -1,0 +1,241 @@
+﻿@page "/addproject"
+@rendermode InteractiveServer
+@inject DBRepository _dbRepository
+@inject UserService _userService
+@inject NavigationManager Navigation
+
+
+<h3>Создание проекта</h3>
+
+@if (CurrentUser == null)
+{
+    <p>
+        Для просмотра этой страницы необходима
+        <NavLink href="/registration">регистрация</NavLink>.
+    </p>
+}
+else
+{
+    <div class="form-group">
+        <label for="projectName">Название проекта</label>
+        <InputText id="projectName" @bind-Value="ProjectName" class="form-control" />
+    </div>
+
+    <div class="form-group mt-3">
+        <label for="projectDescription">Описание</label>
+        <InputTextArea id="projectDescription" @bind-Value="ProjectDescription" class="form-control" rows="5" />
+    </div>
+
+    <div class="form-group mt-3">
+        <label for="startDate">Время старта</label>
+        <InputDate @bind-Value="StartDate" id="startDate" class="form-control" />
+    </div>
+
+    <div class="form-group mt-3">
+        <label for="endDate">Время окончания</label>
+        <InputDate @bind-Value="EndDate" id="endDate" class="form-control" />
+    </div>
+
+    <div class="form-group mt-4">
+        <label>Добавить пользователя</label>
+
+        <div class="row mt-2">
+            <div class="col-6">
+                <label>Логин пользователя</label>
+                <InputText @bind-Value="NewUserLogin" class="form-control" placeholder="Введите логин" />
+            </div>
+
+            <div class="col-6">
+                <label>Роль в проекте</label>
+                <InputSelect @bind-Value="NewUserRole" class="form-control">
+                    <option value="">-- Выберите роль --</option>
+                    <option value="Менеджер">Менеджер</option>
+                    <option value="Исполнитель">Исполнитель</option>
+                </InputSelect>
+            </div>
+        </div>
+
+        <button class="btn btn-secondary mt-3" @onclick="AddUserToList">Добавить пользователя</button>
+
+        @if (!string.IsNullOrEmpty(ErrorMessage))
+        {
+            <div class="text-danger mt-2">@ErrorMessage</div>
+        }
+    </div>
+
+    <div class="mt-4">
+        <strong>Список добавленных пользователей</strong>
+
+        <div class="table-responsive mt-2" style="max-height: 200px; overflow-y: auto; width: 500px;">
+            <table class="table table-bordered table-sm">
+                <thead class="table-light">
+                    <tr>
+                        <th>Пользователь</th>
+                        <th>Роль</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in AddedUsers.Take(VisibleUserCount))
+                    {
+                        <tr>
+                            <td>@user.Login</td>
+                            <td>@user.Role</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="mt-3">
+        <button class="btn btn-primary" @onclick="OnSubmit">Создать</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(FormErrorMessage))
+    {
+        <div class="mt-3 alert alert-warning">
+            @FormErrorMessage
+        </div>
+    }
+
+    @if (isProjectCreated)
+    {
+        <div class="mt-3 alert alert-success">
+            Проект создан!
+        </div>
+    }
+    else if (isProjectCreationFailed)
+    {
+        <div class="mt-3 alert alert-danger">
+            Проект не был создан. Ошибка!
+        </div>
+    }
+}
+
+@code {
+    private string ProjectName { get; set; } = string.Empty;
+    private string ProjectDescription { get; set; } = string.Empty;
+    private DateTime StartDate { get; set; } = DateTime.Today;
+    private DateTime EndDate { get; set; } = DateTime.Today.AddDays(1);
+
+    private string NewUserLogin { get; set; } = string.Empty;
+    private string NewUserRole { get; set; } = string.Empty;
+
+    private List<AddedUser> AddedUsers { get; set; } = new();
+    private int VisibleUserCount = 5;
+
+    private bool isProjectCreated = false;
+    private bool isProjectCreationFailed = false;
+    private string? ErrorMessage { get; set; } = string.Empty; // Ошибка добавления пользователя
+    private string? FormErrorMessage { get; set; } = null;     // Ошибка при создании проекта
+
+    private UsersLib? CurrentUser;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _userService.LoadUserIDAsync();
+
+            if (_userService.UserID.HasValue)
+            {
+                CurrentUser = await _dbRepository.GetUserByIdAsync(_userService.UserID.Value);
+
+                if (CurrentUser != null && !AddedUsers.Any(u => u.Login == CurrentUser.Login))
+                {
+                    AddedUsers.Add(new AddedUser
+                        {
+                            Login = CurrentUser.Login,
+                            Role = "Менеджер"
+                        });
+                }
+            }
+
+            StateHasChanged();
+        }
+    }
+
+    private async Task AddUserToList()
+    {
+        if (!string.IsNullOrWhiteSpace(NewUserLogin) && !string.IsNullOrWhiteSpace(NewUserRole))
+        {
+            var existingUser = await _dbRepository.GetUserByLoginAsync(NewUserLogin.Trim());
+
+            if (existingUser != null)
+            {
+                if (!AddedUsers.Any(u => u.Login.Equals(NewUserLogin.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    AddedUsers.Add(new AddedUser
+                        {
+                            Login = NewUserLogin.Trim(),
+                            Role = NewUserRole
+                        });
+
+                    NewUserLogin = string.Empty;
+                    NewUserRole = string.Empty;
+                    ErrorMessage = null;
+                }
+            }
+            else
+            {
+                ErrorMessage = "Пользователь с таким логином не найден.";
+            }
+        }
+    }
+
+    private async Task OnSubmit()
+    {
+        isProjectCreated = false;
+        isProjectCreationFailed = false;
+        FormErrorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(ProjectName) || string.IsNullOrWhiteSpace(ProjectDescription))
+        {
+            FormErrorMessage = "Название и описание проекта обязательны.";
+            return;
+        }
+
+        var projectUsers = new Dictionary<UsersLib, string>();
+
+        foreach (var added in AddedUsers)
+        {
+            var user = await _dbRepository.GetUserByLoginAsync(added.Login);
+
+            if (user == null)
+            {
+                FormErrorMessage = $"Пользователь с логином '{added.Login}' не найден.";
+                return;
+            }
+
+            if (!projectUsers.ContainsKey(user))
+            {
+                projectUsers.Add(user, added.Role);
+            }
+        }
+
+        try
+        {
+            await _dbRepository.CreateProjectAsync(
+                ProjectName,
+                StartDate,
+                EndDate,
+                projectUsers,
+                ProjectDescription
+            );
+
+            Navigation.NavigateTo("/");
+        }
+        catch
+        {
+            isProjectCreated = false;
+            isProjectCreationFailed = true;
+        }
+    }
+
+
+    private class AddedUser
+    {
+        public string Login { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+    }
+}

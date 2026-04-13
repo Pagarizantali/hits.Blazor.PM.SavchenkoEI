@@ -1,0 +1,100 @@
+﻿@page "/registration"
+@rendermode InteractiveServer
+
+@using System.ComponentModel.DataAnnotations
+@using BlazorAppFinalProject.Data
+@inject DBRepository _dbRepository
+@inject NavigationManager NavManager
+@inject UserService UserService
+
+<h3>Регистрация</h3>
+
+<div class="row">
+    <div class="col-md-4">
+        <EditForm Model="Input" OnValidSubmit="RegisterUser">
+            <DataAnnotationsValidator />
+            <h2>Создайте новый аккаунт</h2>
+            <hr />
+            <ValidationSummary class="text-danger" role="alert" />
+
+            @if (!string.IsNullOrEmpty(Message))
+            {
+                <div class="alert alert-success">
+                    @Message
+                </div>
+            }
+
+            <div class="form-floating mb-3">
+                <InputText @bind-Value="Input.UserName" class="form-control" placeholder="Ваше имя" />
+                <label>Имя пользователя</label>
+                <ValidationMessage For="() => Input.UserName" />
+            </div>
+
+            <div class="form-floating mb-3">
+                <InputText @bind-Value="Input.Login" class="form-control" placeholder="Логин" />
+                <label>Логин</label>
+                <ValidationMessage For="() => Input.Login" />
+            </div>
+
+            <div class="form-floating mb-3">
+                <InputText @bind-Value="Input.Email" class="form-control" placeholder="Email" />
+                <label>Email</label>
+                <ValidationMessage For="() => Input.Email" />
+            </div>
+
+            <div class="form-floating mb-3">
+                <InputText type="password" @bind-Value="Input.Password" class="form-control" placeholder="Пароль" />
+                <label>Пароль</label>
+                <ValidationMessage For="() => Input.Password" />
+            </div>
+
+            <button type="submit" class="btn btn-primary w-100">Зарегистрироваться</button>
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    private string? Message;
+
+    private RegistrationInput Input { get; set; } = new();
+
+    public class RegistrationInput
+    {
+        [Required]
+        public string UserName { get; set; } = string.Empty;
+
+        [Required]
+        public string Login { get; set; } = string.Empty;
+
+        [Required]
+        [EmailAddress]
+        public string Email { get; set; } = string.Empty;
+
+        [Required]
+        public string Password { get; set; } = string.Empty;
+    }
+
+    private async Task RegisterUser()
+    {
+        try
+        {
+            // Создание нового пользователя
+            int userId = await _dbRepository.CreateUserAsync(Input.Login, Input.Password, Input.UserName, Input.Email);
+
+            // Установка UserID в куки через UserService
+            await UserService.SetUserIDAsync(userId);
+
+            // Перенаправление на главную
+            NavManager.NavigateTo("/");
+
+            Console.WriteLine($"Пользователь {Input.UserName} успешно зарегистрирован и авторизован.");
+            Console.WriteLine(userId);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка при регистрации: {ex.Message}");
+            
+            Message = "Произошла ошибка при регистрации. Попробуйте снова.";
+        }
+    }
+}

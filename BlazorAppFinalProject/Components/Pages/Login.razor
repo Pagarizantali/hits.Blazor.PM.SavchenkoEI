@@ -1,0 +1,63 @@
+﻿@page "/login"
+@rendermode InteractiveServer
+@using BlazorAppFinalProject.Data
+@using Microsoft.EntityFrameworkCore
+@inject ProjectContext DbContext
+@inject UserService UserService
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JS
+
+<h3>Вход</h3>
+
+<EditForm Model="@InputModel" OnValidSubmit="HandleLogin">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="mb-3">
+        <label>Логин/Enail</label>
+        <InputText class="form-control" @bind-Value="InputModel.Login" />
+    </div>
+
+    <div class="mb-3">
+        <label>Пароль</label>
+        <InputText class="form-control" @bind-Value="InputModel.Password" type="password" />
+    </div>
+
+    <button class="btn btn-primary" type="submit">Войти</button>
+
+    @if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <div class="text-danger mt-2">@ErrorMessage</div>
+    }
+</EditForm>
+
+@code {
+    private LoginModel InputModel = new();
+    private string ErrorMessage = string.Empty;
+
+    private async Task HandleLogin()
+    {
+        // Пытаемся найти пользователя по логину или email и паролю
+        var user = await DbContext.Users
+            .FirstOrDefaultAsync(u =>
+                (u.Login == InputModel.Login || u.Email == InputModel.Login) &&
+                u.Password == InputModel.Password);
+
+        if (user != null)
+        {
+            await UserService.SetUserIDAsync(user.ID); // Сохраняем ID в сервис и куки
+            NavigationManager.NavigateTo("/"); // Перенаправление на главную
+        }
+        else
+        {
+            ErrorMessage = "Неверный логин/email или пароль.";
+        }
+    }
+
+
+    public class LoginModel
+    {
+        public string Login { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+    }
+}

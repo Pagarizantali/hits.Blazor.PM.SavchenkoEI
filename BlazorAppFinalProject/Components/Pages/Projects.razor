@@ -1,0 +1,160 @@
+﻿@page "/"
+@using BlazorAppFinalProject.Data
+@using Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage
+@inject UserService UserService
+@inject ProtectedSessionStorage SessionStorage
+@inject IJSRuntime JS
+@inject DBRepository Repository
+@rendermode InteractiveServer
+
+<PageTitle>Проекты</PageTitle>
+
+@if (UserService.UserID == null)
+{
+    <div>
+        <p>Для просмотра этой страницы необходима <NavLink href="/registration">регистрация</NavLink>.</p>
+    </div>
+}
+else if (projects == null)
+{
+    <p>Загрузка проектов...</p>
+}
+else
+{
+    <div class="container mt-3">
+        <!-- Фильтрация и поиск -->
+        <div class="row mb-4">
+            <div class="col-md-4">
+                <input type="text" class="form-control" placeholder="Поиск по названию проекта" @bind="searchQuery" />
+            </div>
+            <div class="col-md-4 d-flex align-items-center">
+                <label class="me-2 mb-0">Сортировать по</label>
+                <select class="form-select" @bind="sortBy" style="flex: 1;">
+                    <option value="CreateDate">Дата создания</option>
+                    <option value="LastUpdateDate">Дата последнего обновления</option>
+                    <option value="EndProjectDate">Дата окончания</option>
+                    <option value="Name">Название</option>
+                </select>
+            </div>
+            <div class="col-md-4">
+                <button class="btn btn-outline-primary w-100" @onclick="SearchProjects">Найти</button>
+            </div>
+        </div>
+
+        <!-- Отображение проектов -->
+        <div class="row">
+            @foreach (var project in pagedProjects)
+            {
+                <div class="col-md-4 mb-4">
+                    <NavLink href="@($"/project/{project.ID}")" class="card h-100">
+                        <div class="card-header fw-bold text-center">@project.Name</div>
+                        <div class="card-body overflow-auto" style="max-height: 150px">
+                            <p>@project.Description</p>
+                        </div>
+                        <div class="card-footer text-muted text-center">
+                            <small>@project.StartProjectDate.ToShortDateString() — @project.EndProjectDate.ToShortDateString()</small>
+                        </div>
+                    </NavLink>
+                </div>
+            }
+
+            <!-- Прямоугольник с плюсом -->
+            <div class="col-md-4 mb-4">
+                <div class="card h-100 d-flex justify-content-center align-items-center">
+                    <NavLink href="/addproject" class="btn btn-outline-primary" style="width: 100%; height: 100%; font-size: 3rem; display: flex; justify-content: center; align-items: center;">
+                        +
+                    </NavLink>
+                </div>
+            </div>
+        </div>
+
+        @if (hasMoreProjects)
+        {
+            <div class="text-center">
+                <button class="btn btn-outline-secondary" @onclick="LoadMoreProjects">Загрузить ещё</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<ProjectsLib> projects = new();
+    private List<ProjectsLib> pagedProjects = new();
+    private int pageSize = 6;
+    private int currentPage = 0;
+    private bool hasMoreProjects = false;
+
+    // Фильтрационные параметры
+    private string searchQuery = string.Empty;
+    private string sortBy = "CreateDate";  // По умолчанию сортировка по дате создания
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            var result = await SessionStorage.GetAsync<int>("UserID");
+            if (result.Success)
+            {
+                UserService.SetUserID(result.Value);
+            }
+            else
+            {
+                var userIdFromCookie = await JS.InvokeAsync<string>("cookieHelper.getCookie", "UserID");
+                if (!string.IsNullOrEmpty(userIdFromCookie) && int.TryParse(userIdFromCookie, out var userId))
+                {
+                    UserService.SetUserID(userId);
+                }
+            }
+            await LoadUserProjects();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadUserProjects()
+    {
+        if (UserService.UserID == null) return;
+
+        var userId = UserService.UserID.Value;
+        var userProjects = await Repository.GetProjectsForUserAsync(userId);
+
+        projects = userProjects.OrderByDescending(p => p.StartProjectDate).ToList();
+        currentPage = 0;
+        LoadMoreProjects();
+    }
+
+    private void LoadMoreProjects()
+    {
+        var filteredProjects = FilterProjects(projects);
+        var nextProjects = filteredProjects.Skip(currentPage * pageSize).Take(pageSize).ToList();
+        pagedProjects.AddRange(nextProjects);
+        currentPage++;
+        hasMoreProjects = filteredProjects.Count > pagedProjects.Count;
+    }
+
+    private List<ProjectsLib> FilterProjects(List<ProjectsLib> allProjects)
+    {
+        var filteredProjects = allProjects.AsEnumerable();
+
+        if (!string.IsNullOrEmpty(searchQuery))
+        {
+            filteredProjects = filteredProjects.Where(p => p.Name.Contains(searchQuery, StringComparison.OrdinalIgnoreCase));
+        }
+
+        filteredProjects = sortBy switch
+        {
+            "LastUpdateDate" => filteredProjects.OrderByDescending(p => p.LastUpdateDate),
+            "EndProjectDate" => filteredProjects.OrderBy(p => p.EndProjectDate),
+            "Name" => filteredProjects.OrderBy(p => p.Name),
+            _ => filteredProjects.OrderByDescending(p => p.CreateDate),
+        };
+
+        return filteredProjects.ToList();
+    }
+
+    private void SearchProjects()
+    {
+        currentPage = 0;
+        pagedProjects.Clear();
+        LoadMoreProjects();
+    }
+}

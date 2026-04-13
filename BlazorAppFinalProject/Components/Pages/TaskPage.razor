@@ -1,0 +1,445 @@
+﻿@page "/task/{TaskID:int}"
+@using BlazorAppFinalProject.Data
+@inject UserService UserService
+@inject IJSRuntime JS
+@inject DBRepository Repository
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+
+<PageTitle>Страница задачи</PageTitle>
+
+@if (CurrentUser == null)
+{
+    <p>Для просмотра этой страницы необходима <NavLink href="/registration">регистрация</NavLink>.</p>
+}
+else if (!isParticipant)
+{
+    <p>Вы не являетесь участником этой задачи.</p>
+}
+else if (task == null)
+{
+    <p>Задача не найдена.</p>
+}
+else
+{
+    <div class="container mt-4">
+        <div class="d-flex align-items-center">
+            <h4 class="me-2">Относится к проекту: <strong>@task.Project.Name</strong></h4>
+            <button class="btn btn-outline-primary btn-sm" @onclick="GoToProject">
+                <i class="bi bi-arrow-right-circle-fill"></i>
+            </button>
+        </div>
+
+        <div class="d-flex align-items-center mt-3">
+            @if (isEditing)
+            {
+                <div class="d-flex flex-column me-3">
+                    <label class="form-label">Название задачи</label>
+                    <input class="form-control" @bind="editableTaskName" />
+                </div>
+            }
+            else
+            {
+                <h2 class="me-3">
+                    Задача: <span class="@(task.Progress == "Завершено" ? "text-success" : "")">@task.Name</span>
+                </h2>
+            }
+
+            @if (!isEditing && currentUserRole == "Менеджер")
+            {
+                <button class="btn btn-sm btn-outline-secondary" @onclick="EnableEdit">
+                    <i class="bi bi-gear-fill"></i>
+                </button>
+            }
+            else
+            {
+                <button class="btn btn-sm btn-success me-1" @onclick="SaveChanges">
+                    <i class="bi bi-check-lg"></i>
+                </button>
+                <button class="btn btn-sm btn-danger" @onclick="CancelEdit">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            }
+        </div>
+
+        @if (task.Urgency)
+        {
+            <div class="mt-2">
+                <span class="text-danger">Задача требует повышенного внимания!</span>
+            </div>
+        }
+
+        @if (!string.IsNullOrEmpty(errorMessage) && !isEditing)
+        {
+            <div class="alert alert-warning mt-3">@errorMessage</div>
+        }
+
+        <div class="mt-4">
+            <h5>Краткое описание:</h5>
+            @if (isEditing)
+            {
+                <input class="form-control" @bind="editableShortDescription" />
+            }
+            else
+            {
+                <div class="border p-3 bg-light">
+                    @task.ShortDescription
+                </div>
+            }
+        </div>
+
+        <div class="mt-4">
+            <h5>Полное описание:</h5>
+            @if (isEditing)
+            {
+                <textarea class="form-control" rows="5" @bind="editableFullDescription"></textarea>
+            }
+            else
+            {
+                <textarea class="form-control" rows="5" readonly>@task.FullDescription</textarea>
+            }
+        </div>
+
+        @if (!isEditing)
+        {
+            <div class="mt-4">
+                <h5>Участники задачи:</h5>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Логин</th>
+                            <th>Роль</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var userTask in task.UserTasks)
+                        {
+                            <tr>
+                                <td class="@(RemovesUser.Contains(userTask.UserId) ? "text-danger" : "")">
+                                    @userTask.User.Login
+                                </td>
+                                <td>@userTask.Role</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+
+        <div class="mt-4">
+            @if (isEditing)
+            {
+                <input class="form-control" type="date" @bind="editableStartDate" />
+            }
+            else
+            {
+                <p><strong>Сроки:</strong> @task.StartTaskDate.ToShortDateString() — @task.EndTasktDate.ToShortDateString()</p>
+            }
+        </div>
+
+        <div class="mt-4">
+            @if (isEditing)
+            {
+                <input class="form-control" type="date" @bind="editableEndDate" />
+            }
+        </div>
+
+        @if (!isEditing)
+        {
+            <div class="mt-4">
+                <p><strong>Прогресс:</strong> @task.Progress</p>
+                <label for="progressSelect">Изменить прогресс:</label>
+                <select class="form-select" id="progressSelect" @bind="selectedProgress">
+                    <option value="Не начато">Не начато</option>
+                    <option value="В процессе">В процессе</option>
+                    <option value="Завершено">Завершено</option>
+                </select>
+                <button class="btn btn-primary mt-2" @onclick="ChangeProgress">Изменить прогресс</button>
+            </div>
+        }
+
+        @if (currentUserRole == "Менеджер")
+        {
+            <div class="mt-4">
+                <button class="btn btn-outline-secondary" @onclick="ToggleUrgency">
+                    Изменить важность
+                </button>
+                @if (task.Progress == "Завершено")
+                {
+                    <div class="text-danger mt-2">Нельзя изменить важность завершённой задачи</div>
+                }
+            </div>
+        }
+
+        @if (!isEditing)
+        {
+            <div class="mt-4">
+                <button class="btn btn-danger" @onclick="DeleteTask">Удалить задачу</button>
+            </div>
+        }
+
+        @if (isEditing)
+        {
+            <div class="mt-4">
+                <h5>Добавить пользователя:</h5>
+                <input class="form-control mb-2" @bind="newUserLogin" placeholder="Логин пользователя" />
+                <select class="form-select mb-2" @bind="newUserRole">
+                    <option value="" disabled>--Выберите роль--</option>
+                    <option value="Менеджер">Менеджер</option>
+                    <option value="Исполнитель">Исполнитель</option>
+                </select>
+                <button class="btn btn-primary" @onclick="AddNewUser">Добавить пользователя</button>
+            </div>
+
+            <div class="mt-4">
+                <h5>Участники задачи:</h5>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Логин</th>
+                            <th>Роль</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var userTask in task.UserTasks)
+                        {
+                            <tr>
+                                <td class="@(RemovesUser.Contains(userTask.UserId) ? "text-danger" : "")">
+                                    @userTask.User.Login
+                                </td>
+                                <td>
+                                    <select class="form-select" @bind="userTask.Role">
+                                        <option value="Менеджер">Менеджер</option>
+                                        <option value="Исполнитель">Исполнитель</option>
+                                    </select>
+                                </td>
+                                <td>
+                                    @if (userTask.UserId != CurrentUser.ID)
+                                    {
+                                        <button class="btn btn-danger" @onclick="() => ToggleUserRemoval(userTask.UserId)">
+                                            <i class="bi @(RemovesUser.Contains(userTask.UserId) ? "bi-arrow-counterclockwise" : "bi-x-circle")"></i>
+                                        </button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                        @foreach (var newUser in NewUsers)
+                        {
+                            <tr>
+                                <td>@newUser.Key</td>
+                                <td>
+                                    <select class="form-select" @bind="NewUsers[newUser.Key]">
+                                        <option value="Менеджер">Менеджер</option>
+                                        <option value="Исполнитель">Исполнитель</option>
+                                    </select>
+                                </td>
+                                <td>
+                                    <button class="btn btn-danger" @onclick="() => RemoveUser(newUser.Key)">
+                                        <i class="bi bi-x-circle"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int TaskID { get; set; }
+
+    private TasksLib? task;
+    private UsersLib? CurrentUser;
+    private bool isParticipant = false;
+    private string selectedProgress = "В процессе";
+    private string currentUserRole = string.Empty;
+
+    private bool isEditing = false;
+    private string editableTaskName = string.Empty;
+    private string editableShortDescription = string.Empty;
+    private string editableFullDescription = string.Empty;
+    private DateTime editableStartDate = DateTime.Now;
+    private DateTime editableEndDate = DateTime.Now;
+
+    private string errorMessage = string.Empty;
+
+    private string newUserLogin = string.Empty;
+    private string newUserRole = string.Empty;
+
+    private Dictionary<string, string> NewUsers = new();
+    private HashSet<int> RemovesUser = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await UserService.LoadUserIDAsync();
+
+            if (UserService.UserID.HasValue)
+            {
+                CurrentUser = await Repository.GetUserByIdAsync(UserService.UserID.Value);
+                task = await Repository.GetTaskByIdAsync(TaskID);
+
+                if (task != null)
+                {
+                    var userTask = task.UserTasks.FirstOrDefault(ut => ut.UserId == CurrentUser.ID);
+                    if (userTask != null)
+                    {
+                        isParticipant = true;
+                        selectedProgress = task.Progress;
+                        currentUserRole = userTask.Role;
+                    }
+                }
+            }
+
+            StateHasChanged();
+        }
+    }
+
+    private async Task ChangeProgress()
+    {
+        if (task != null)
+        {
+            await Repository.Update(task, nameof(task.Progress), selectedProgress);
+
+            if (selectedProgress == "Завершено")
+            {
+                await Repository.Update(task, nameof(task.Urgency), false);
+                task.Urgency = false;
+            }
+
+            task.Progress = selectedProgress;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ToggleUrgency()
+    {
+        if (task != null && currentUserRole == "Менеджер" && task.Progress != "Завершено")
+        {
+            var newUrgencyValue = !task.Urgency;
+            await Repository.Update(task, nameof(task.Urgency), newUrgencyValue);
+            task.Urgency = newUrgencyValue;
+        }
+        StateHasChanged();
+    }
+
+    private void EnableEdit()
+    {
+        if (currentUserRole != "Менеджер") return;
+
+        isEditing = true;
+        editableTaskName = task?.Name ?? "";
+        editableShortDescription = task?.ShortDescription ?? "";
+        editableFullDescription = task?.FullDescription ?? "";
+        editableStartDate = task?.StartTaskDate ?? DateTime.Now;
+        editableEndDate = task?.EndTasktDate ?? DateTime.Now;
+    }
+
+    private void CancelEdit()
+    {
+        isEditing = false;
+    }
+
+    private async Task SaveChanges()
+    {
+        if (task == null) return;
+
+        if (editableTaskName != task.Name)
+            await Repository.Update(task, nameof(task.Name), editableTaskName);
+        if (editableShortDescription != task.ShortDescription)
+            await Repository.Update(task, nameof(task.ShortDescription), editableShortDescription);
+        if (editableFullDescription != task.FullDescription)
+            await Repository.Update(task, nameof(task.FullDescription), editableFullDescription);
+        if (editableStartDate != task.StartTaskDate)
+            await Repository.Update(task, nameof(task.StartTaskDate), editableStartDate);
+        if (editableEndDate != task.EndTasktDate)
+            await Repository.Update(task, nameof(task.EndTasktDate), editableEndDate);
+
+        task.Name = editableTaskName;
+        task.ShortDescription = editableShortDescription;
+        task.FullDescription = editableFullDescription;
+        task.StartTaskDate = editableStartDate;
+        task.EndTasktDate = editableEndDate;
+
+        // Используем метод для удаления пользователя из проекта
+        foreach (var userId in RemovesUser)
+        {
+            await Repository.DeleteUserFromTaskAsync(userId, task.ID);
+        }
+        RemovesUser.Clear();
+
+        foreach (var newUserEntry in NewUsers)
+        {
+            var user = await Repository.GetUserByLoginAsync(newUserEntry.Key);
+            if (user != null)
+            {
+                await Repository.AddUserToTaskAsync(user.ID, task.ID, newUserEntry.Value);
+            }
+        }
+        NewUsers.Clear();
+
+        // Перезагружаем актуальные данные задачи, чтобы обновить список пользователей
+        task = await Repository.GetTaskByIdAsync(task.ID);
+
+        // Обновляем состояние компонента
+        isEditing = false;
+        StateHasChanged();
+    }
+
+    private async Task DeleteTask()
+    {
+        if (task != null)
+        {
+            await Repository.DeleteTaskAsync(task.ID);
+            Navigation.NavigateTo($"/project/{task.Project.ID}");
+        }
+    }
+
+    private void GoToProject()
+    {
+        if (task != null)
+        {
+            Navigation.NavigateTo($"/project/{task.Project.ID}");
+        }
+    }
+
+    private async Task AddNewUser()
+    {
+        if (string.IsNullOrWhiteSpace(newUserLogin) || string.IsNullOrWhiteSpace(newUserRole))
+            return;
+
+        var user = await Repository.GetUserByLoginAsync(newUserLogin);
+        if (user == null)
+        {
+            errorMessage = "Пользователь не найден";
+            return;
+        }
+
+        NewUsers[user.Login] = newUserRole;
+        newUserLogin = string.Empty;
+        newUserRole = string.Empty;
+    }
+
+    private void ToggleUserRemoval(int userId)
+    {
+        if (RemovesUser.Contains(userId))
+            RemovesUser.Remove(userId);
+        else
+            RemovesUser.Add(userId);
+
+        StateHasChanged();
+    }
+
+    private void RemoveUser(string userLogin)
+    {
+        NewUsers.Remove(userLogin);
+        StateHasChanged();
+    }
+}

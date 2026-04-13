@@ -1,0 +1,197 @@
+﻿@page "/profile"
+@rendermode InteractiveServer
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+
+@inject ProjectContext DbContext
+@inject UserService UserService
+@inject DBRepository _dbRepository
+@inject ProtectedSessionStorage SessionStorage
+@inject IJSRuntime JS
+
+<h3 class="d-inline-flex align-items-center">
+    Ваш профиль
+
+    @if (isAuthorized && !isEditing)
+    {
+        <button class="btn btn-sm btn-outline-secondary ms-2" @onclick="EnableEdit">
+            <i class="bi bi-gear-fill"></i>
+        </button>
+    }
+    else if (isAuthorized && isEditing)
+    {
+        <button class="btn btn-sm btn-outline-success ms-2" @onclick="SaveChanges">
+            <i class="bi bi-check-circle-fill"></i>
+        </button>
+        <button class="btn btn-sm btn-outline-danger ms-2" @onclick="CancelEdit">
+            <i class="bi bi-x-circle-fill"></i>
+        </button>
+    }
+</h3>
+
+@if (!isAuthorized)
+{
+    <p>Для просмотра этой страницы необходима <NavLink href="/registration">регистрация</NavLink>.</p>
+}
+else if (!isEditing)
+{
+    <div class="mt-4">
+        <div class="mb-3">
+            <span>Имя пользователя - <strong>@UserName</strong></span>
+        </div>
+
+        <div class="mb-3">
+            <span>Email - <strong>@Email</strong></span>
+        </div>
+
+        <div class="mb-3">
+            <span>Логин - <strong>@Login</strong></span>
+        </div>
+
+        <div class="mb-3">
+            <span>Пароль - <strong>••••••••</strong></span>
+        </div>
+    </div>
+}
+else
+{
+    <div class="mt-4">
+        <div class="mb-3">
+            <label>Имя пользователя</label>
+            <InputText class="form-control" @bind-Value="UserName" />
+            @if (string.IsNullOrEmpty(UserName))
+            {
+                <span class="text-danger">Поле обязательно для заполнения.</span>
+            }
+        </div>
+
+        <div class="mb-3">
+            <label>Email</label>
+            <InputText class="form-control" @bind-Value="Email" />
+            @if (string.IsNullOrEmpty(Email))
+            {
+                <span class="text-danger">Поле обязательно для заполнения.</span>
+            }
+        </div>
+
+        <div class="mb-3">
+            <label>Логин</label>
+            <InputText class="form-control" @bind-Value="Login" />
+            @if (string.IsNullOrEmpty(Login))
+            {
+                <span class="text-danger">Поле обязательно для заполнения.</span>
+            }
+        </div>
+
+        <div class="mb-3">
+            <label>Пароль</label>
+            <InputText class="form-control" @bind-Value="Password" type="@passwordFieldType" />
+            @if (string.IsNullOrEmpty(Password))
+            {
+                <span class="text-danger">Поле обязательно для заполнения.</span>
+            }
+        </div>
+
+        @if (isUpdated)
+        {
+            <div class="alert alert-success mt-3">
+                Данные обновлены
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private int? UserID;
+    private string? Email = string.Empty;
+    private string? Login = string.Empty;
+    private string? Password = string.Empty;
+    private string? UserName = string.Empty;
+    private string passwordFieldType = "password";
+    private bool isEditing = false;
+    private bool isUpdated = false;
+    private bool isAuthorized = false;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            var result = await SessionStorage.GetAsync<int>("UserID");
+            if (result.Success)
+            {
+                UserService.SetUserID(result.Value);
+            }
+            else
+            {
+                var userIdFromCookie = await JS.InvokeAsync<string>("cookieHelper.getCookie", "UserID");
+                if (!string.IsNullOrEmpty(userIdFromCookie) && int.TryParse(userIdFromCookie, out var userId))
+                {
+                    UserService.SetUserID(userId);
+                }
+            }
+
+            UserID = UserService.UserID;
+            isAuthorized = UserID.HasValue;
+
+            if (isAuthorized)
+            {
+                await LoadUserData();
+            }
+
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadUserData()
+    {
+        if (UserID.HasValue)
+        {
+            var user = await DbContext.Users.FindAsync(UserID.Value);
+            if (user != null)
+            {
+                UserName = user.UserName;
+                Email = user.Email;
+                Login = user.Login;
+                Password = user.Password;
+            }
+        }
+    }
+
+    private void EnableEdit()
+    {
+        isEditing = true;
+        passwordFieldType = "text";
+    }
+
+    private void CancelEdit()
+    {
+        isEditing = false;
+        passwordFieldType = "password";
+    }
+
+    private async Task SaveChanges()
+    {
+        if (string.IsNullOrEmpty(UserName) || string.IsNullOrEmpty(Email) || string.IsNullOrEmpty(Login) || string.IsNullOrEmpty(Password))
+        {
+            return;
+        }
+
+        if (!UserID.HasValue) return;
+
+        var user = await DbContext.Users.FindAsync(UserID.Value);
+        if (user != null)
+        {
+            await _dbRepository.Update(user, "UserName", UserName);
+            await _dbRepository.Update(user, "Email", Email);
+            await _dbRepository.Update(user, "Login", Login);
+            await _dbRepository.Update(user, "Password", Password);
+
+            isEditing = false;
+            passwordFieldType = "password";
+            isUpdated = true;
+
+            await LoadUserData();
+            StateHasChanged();
+        }
+    }
+}

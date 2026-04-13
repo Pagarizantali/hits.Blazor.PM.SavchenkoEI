@@ -1,0 +1,313 @@
+﻿@page "/project/{ProjectId:int}"
+@using BlazorAppFinalProject.Data
+@inject UserService UserService
+@inject IJSRuntime JS
+@inject DBRepository Repository
+@inject ProtectedSessionStorage SessionStorage
+@inject NavigationManager NavManager
+@rendermode InteractiveServer
+
+@if (UserService.UserID == null)
+{
+    <div>
+        <p>Для просмотра этой страницы необходима <NavLink href="/registration">регистрация</NavLink>.</p>
+    </div>
+}
+else if (project == null)
+{
+    <p>Проект не найден.</p>
+}
+else if (!isParticipant)
+{
+    <p>Вам необходимо быть участником этого проекта для просмотра страницы.</p>
+}
+else
+{
+    <div class="container mt-3">
+        <h4>Название проекта:</h4>
+        <InputText @bind-Value="project.Name" class="form-control" disabled="@(!isEditMode)" />
+
+        <div class="mt-3">
+            <label>Описание:</label>
+            <InputTextArea @bind-Value="project.Description" class="form-control" disabled="@(!isEditMode)" rows="3" />
+        </div>
+
+        <div class="mt-3">
+            <label>Даты:</label>
+            <div class="row">
+                <div class="col">
+                    <InputDate @bind-Value="project.StartProjectDate" class="form-control" disabled="@(!isEditMode)" />
+                </div>
+                <div class="col">
+                    <InputDate @bind-Value="project.EndProjectDate" class="form-control" disabled="@(!isEditMode)" />
+                </div>
+            </div>
+        </div>
+
+        @if (isEditMode)
+        {
+            <div class="form-group mt-4">
+                <label>Добавить пользователя</label>
+                <div class="row mt-2">
+                    <div class="col-6">
+                        <label>Логин пользователя</label>
+                        <InputText @bind-Value="NewUserLogin" class="form-control" placeholder="Введите логин" />
+                    </div>
+                    <div class="col-6">
+                        <label>Роль в проекте</label>
+                        <InputSelect @bind-Value="NewUserRole" class="form-control">
+                            <option value="">-- Выберите роль --</option>
+                            <option value="Менеджер">Менеджер</option>
+                            <option value="Участник">Участник</option>
+                        </InputSelect>
+                    </div>
+                </div>
+
+                <button class="btn btn-secondary mt-3" @onclick="AddUserToList">Добавить пользователя</button>
+
+                @if (!string.IsNullOrEmpty(ErrorMessage))
+                {
+                    <div class="text-danger mt-2">@ErrorMessage</div>
+                }
+            </div>
+        }
+
+        <div class="mt-4">
+            <strong>Список участников</strong>
+            <div class="table-responsive mt-2" style="max-height: 200px; overflow-y: auto; width: 500px;">
+                <table class="table table-bordered table-sm">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Пользователь</th>
+                            <th>Роль</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var user in participantsDisplay.Take(VisibleUserCount))
+                        {
+                            <tr>
+                                <td>@user.Login</td>
+                                <td>@user.Role</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        @if (!isEditMode)
+        {
+            <h5 class="mt-4">Задачи:</h5>
+            <div class="row">
+                @foreach (var task in tasks)
+                {
+                    <div class="col-md-4 mb-4">
+                        <NavLink href="@($"/task/{task.ID}")" class="card h-100" style="@GetTaskStyle(task)">
+                            <div class="card-header fw-bold text-center">@task.Name</div>
+                            <div class="card-body overflow-auto" style="max-height: 150px">
+                                <p><strong>Описание:</strong> @task.ShortDescription</p>
+                                <p><strong>Прогресс:</strong> @task.Progress</p>
+                            </div>
+                            <div class="card-footer text-muted text-center">
+                                <small>@task.StartTaskDate.ToShortDateString() — @task.EndTasktDate.ToShortDateString()</small>
+                            </div>
+                        </NavLink>
+                    </div>
+                }
+
+                <div class="col-md-4 mb-4">
+                    <div class="card h-100 d-flex justify-content-center align-items-center border border-primary">
+                        <NavLink href="/addtask" class="btn btn-outline-primary"
+                                 style="width: 100%; height: 100%; font-size: 3rem; display: flex; justify-content: center; align-items: center;">
+                            +
+                        </NavLink>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <div class="d-flex justify-content-start mt-4 gap-2">
+            <button class="btn btn-outline-primary" @onclick="async () => await ToggleEditMode()">@((isEditMode ? "Сохранить" : "Редактировать"))</button>
+            @if (isEditMode)
+            {
+                <button class="btn btn-outline-secondary" @onclick="CancelEdit">Отмена</button>
+            }
+
+            <button class="btn btn-danger" @onclick="DeleteProject">Удалить проект</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int ProjectId { get; set; }
+
+    private ProjectsLib? project;
+    private List<UsersLib> participants = new();
+    private List<TasksLib> tasks = new();
+    private bool isParticipant = false;
+    private bool isEditMode = false;
+
+    private string NewUserLogin { get; set; } = string.Empty;
+    private string NewUserRole { get; set; } = string.Empty;
+    private string? ErrorMessage { get; set; } = null;
+    private List<ParticipantDisplay> participantsDisplay = new();
+    private int VisibleUserCount = 5;
+
+    private ProjectsLib? originalProjectCopy;
+    private HashSet<int> addedUserIds = new();
+    private HashSet<int> removedUserIds = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            var result = await SessionStorage.GetAsync<int>("UserID");
+            if (result.Success)
+            {
+                UserService.SetUserID(result.Value);
+            }
+            else
+            {
+                var userIdFromCookie = await JS.InvokeAsync<string>("cookieHelper.getCookie", "UserID");
+                if (!string.IsNullOrEmpty(userIdFromCookie) && int.TryParse(userIdFromCookie, out var userId))
+                {
+                    UserService.SetUserID(userId);
+                }
+            }
+
+            if (UserService.UserID != null)
+            {
+                await LoadProjectData();
+            }
+
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadProjectData()
+    {
+        project = await Repository.GetProjectByIdAsync(ProjectId);
+
+        if (project != null)
+        {
+            originalProjectCopy = new ProjectsLib
+                {
+                    ID = project.ID,
+                    Name = project.Name,
+                    Description = project.Description,
+                    StartProjectDate = project.StartProjectDate,
+                    EndProjectDate = project.EndProjectDate
+                };
+
+            participants = await Repository.GetProjectParticipantsAsync(ProjectId);
+            tasks = await Repository.GetProjectTasksAsync(ProjectId);
+            isParticipant = participants.Any(p => p.ID == UserService.UserID.Value);
+            participantsDisplay = participants.Select(p => new ParticipantDisplay { Login = p.Login, Role = "Участник" }).ToList();
+        }
+    }
+
+    private async Task AddUserToList()
+    {
+        if (!string.IsNullOrWhiteSpace(NewUserLogin) && !string.IsNullOrWhiteSpace(NewUserRole))
+        {
+            var existingUser = await Repository.GetUserByLoginAsync(NewUserLogin.Trim());
+
+            if (existingUser != null)
+            {
+                if (!participantsDisplay.Any(u => u.Login.Equals(NewUserLogin.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    participantsDisplay.Add(new ParticipantDisplay
+                        {
+                            Login = NewUserLogin.Trim(),
+                            Role = NewUserRole
+                        });
+
+                    addedUserIds.Add(existingUser.ID);
+                    NewUserLogin = string.Empty;
+                    NewUserRole = string.Empty;
+                    ErrorMessage = null;
+                }
+            }
+            else
+            {
+                ErrorMessage = "Пользователь с таким логином не найден.";
+            }
+        }
+    }
+
+    private async Task ToggleEditMode()
+    {
+        if (isEditMode && project != null)
+        {
+            await Repository.Update(project, nameof(project.Name), project.Name);
+            await Repository.Update(project, nameof(project.Description), project.Description);
+            await Repository.Update(project, nameof(project.StartProjectDate), project.StartProjectDate);
+            await Repository.Update(project, nameof(project.EndProjectDate), project.EndProjectDate);
+
+            foreach (var userId in addedUserIds)
+            {
+                await Repository.AddUserToProjectAsync(userId, project.ID, "Участник");
+            }
+
+            foreach (var userId in removedUserIds)
+            {
+                await Repository.DeleteUserFromProjectAsync(userId, project.ID);
+            }
+
+            addedUserIds.Clear();
+            removedUserIds.Clear();
+        }
+
+        isEditMode = !isEditMode;
+    }
+
+    private void CancelEdit()
+    {
+        if (originalProjectCopy != null && project != null)
+        {
+            project.Name = originalProjectCopy.Name;
+            project.Description = originalProjectCopy.Description;
+            project.StartProjectDate = originalProjectCopy.StartProjectDate;
+            project.EndProjectDate = originalProjectCopy.EndProjectDate;
+        }
+
+        participantsDisplay = participants
+            .Select(p => new ParticipantDisplay { Login = p.Login, Role = "Участник" })
+            .ToList();
+
+        addedUserIds.Clear();
+        removedUserIds.Clear();
+        isEditMode = false;
+    }
+
+    private async Task DeleteProject()
+    {
+        if (project != null)
+        {
+            await Repository.DeleteProjectAsync(project.ID);
+            NavManager.NavigateTo("/");
+        }
+    }
+
+    private string GetTaskStyle(TasksLib task)
+    {
+        if (task.Progress == "Завершено")
+        {
+            return "background-color: rgba(0, 128, 0, 0.2);";
+        }
+        else if (task.Urgency)
+        {
+            return "background-color: rgba(255, 0, 0, 0.15);";
+        }
+        else
+        {
+            return "background-color: transparent;";
+        }
+    }
+
+    private class ParticipantDisplay
+    {
+        public string Login { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+    }
+}

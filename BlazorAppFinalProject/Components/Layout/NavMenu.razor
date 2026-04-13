@@ -1,0 +1,88 @@
+﻿@rendermode InteractiveServer
+@implements IDisposable
+
+@inject NavigationManager NavigationManager
+@inject BlazorAppFinalProject.Data.UserService UserService
+
+<div class="top-row ps-3 navbar navbar-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand" href="">Управление проектами</a>
+    </div>
+</div>
+
+<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+
+<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
+    <nav class="flex-column">
+        @if (UserService.UserID.HasValue)
+        {
+            <!-- Вкладки для авторизованных пользователей -->
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/">
+                    <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Проекты
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/profile">
+                    <span class="bi bi-person-fill-nav-menu" aria-hidden="true"></span> Профиль
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <button @onclick="Logout" class="nav-link btn btn-link text-start p-0">
+                    <span class="bi bi-arrow-bar-left-nav-menu" aria-hidden="true"></span> Выйти
+                </button>
+            </div>
+        }
+        else
+        {
+            <!-- Вкладки для неавторизованных пользователей -->
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/registration">
+                    <span class="bi bi-person-nav-menu" aria-hidden="true"></span> Регистрация
+                </NavLink>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/login">
+                    <span class="bi bi-person-badge-nav-menu" aria-hidden="true"></span> Вход
+                </NavLink>
+            </div>
+        }
+    </nav>
+</div>
+
+@code {
+    private string? currentUrl;
+
+    protected override void OnInitialized()
+    {
+        currentUrl = NavigationManager.ToBaseRelativePath(NavigationManager.Uri);
+        NavigationManager.LocationChanged += OnLocationChanged;
+
+        UserService.OnChange += OnUserStateChanged;
+    }
+
+    private void OnUserStateChanged()
+    {
+        StateHasChanged();
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        currentUrl = NavigationManager.ToBaseRelativePath(e.Location);
+        StateHasChanged();
+    }
+
+    private async Task Logout()
+    {
+        await UserService.LogoutAsync();
+        NavigationManager.NavigateTo("/login", forceLoad: true);
+    }
+
+    public void Dispose()
+    {
+        NavigationManager.LocationChanged -= OnLocationChanged;
+        UserService.OnChange -= OnUserStateChanged;
+    }
+}
